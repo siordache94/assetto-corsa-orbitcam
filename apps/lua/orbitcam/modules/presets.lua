@@ -1,7 +1,9 @@
----@class BeamNGOrbitCameraPresets
+local theme = require('modules/theme')
+
+---@class OrbitCamPresets
 local M = {}
 
-local PRESET_SELECTED_STORAGE_KEY = 'beamng_orbit_camera.selected_camera_preset'
+local PRESET_SELECTED_STORAGE_KEY = 'orbitcam.selected_camera_preset'
 local DEFAULT_PRESET_NAME = 'BeamNG.drive defaults'
 local DEFAULT_PRESET_ID = 'beamng-drive-defaults'
 local PRESET_DIRECTORY = ac.getFolder(ac.FolderID.ScriptConfig) .. '/presets'
@@ -32,26 +34,46 @@ local RESERVED_PRESET_FILENAMES = {
   LPT9 = true,
 }
 
----@class BeamNGOrbitCameraPreset
+---@class OrbitCamPreset
 ---@field id string
 ---@field name string
 ---@field cameraConfig table<string, number>
 ---@field filename string?
 
----@class BeamNGOrbitCameraPresetsContext
+---@class OrbitCamPresetsContext
 ---@field cameraParams table<string, ParamDef>
 ---@field getParamDef fun(key: string): ParamDef
 ---@field getParamVal fun(key: string): number
 ---@field setParamVal fun(key: string, value: number)
+---@field getParamsVersion fun(): integer
 ---@field clampParamValIfNeeded fun(value: number?, paramDef: ParamDef): number
----@field resetCameraParams fun()
+---@field resetViewParams fun()
+---@field builtInPresets OrbitCamBuiltInPreset[]?
 
----@type BeamNGOrbitCameraPresetsContext
+---@class OrbitCamBuiltInPreset
+---@field id string
+---@field name string
+---@field cameraConfig table<string, number>
+
+---@type OrbitCamPresetsContext
 local Context
 
----@type BeamNGOrbitCameraPreset[]
+---@type OrbitCamPreset[]
 local presets = {}
 local selectedPresetId = DEFAULT_PRESET_ID
+---@type table<string, boolean>
+local builtInPresetIds = { [DEFAULT_PRESET_ID] = true }
+
+---@type OrbitCamPreset?
+local selectedPresetCache = nil
+local selectedPresetCacheValid = false
+
+-- Every write to `presets` or `selectedPresetId` calls this; hasCameraChanges() then scans the list
+-- once per preset change instead of ~40 times per frame. Editing a preset's fields in place (rename,
+-- updateCurrentPreset) needs no call: the cache holds that same table.
+local function invalidateSelected()
+  selectedPresetCacheValid = false
+end
 
 ---@type string?
 local presetNameDraft = nil
@@ -63,23 +85,33 @@ local presetButtonSize = vec2()
 local presetEditorPadding = vec2(3, 0)
 ---@type table<string, number>?
 local presetCloneConfig = nil
-local MODIFIED_PARAM_COLOR = rgbm.colors.yellow
+local MODIFIED_PARAM_COLOR = theme.C.yellow
 local PRESET_BUTTON_SPACING = 8
 
----@return BeamNGOrbitCameraPreset?
+---@return OrbitCamPreset?
 local function getSelectedPreset()
+  if selectedPresetCacheValid then return selectedPresetCache end
+  selectedPresetCache = nil
   for _, preset in ipairs(presets) do
-    if preset.id == selectedPresetId then return preset end
+    if preset.id == selectedPresetId then
+      selectedPresetCache = preset
+      break
+    end
   end
-  return nil
+  selectedPresetCacheValid = true
+  return selectedPresetCache
 end
 
 ---@param key string
 ---@return number
 function M.getReferenceParamVal(key)
   local preset = Context.cameraParams[key] and getSelectedPreset()
-  if preset and preset.cameraConfig[key] ~= nil then
-    return preset.cameraConfig[key]
+  if preset then
+    -- A key the preset does not carry (the built-in Helicopter only has its view keys) keeps the
+    -- current value, so it never counts as modified.
+    local value = preset.cameraConfig[key]
+    if value ~= nil then return value end
+    return Context.clampParamValIfNeeded(Context.getParamVal(key), Context.getParamDef(key))
   end
   return Context.getParamDef(key).defaultValue
 end
@@ -92,11 +124,24 @@ function M.isParamModified(key)
     ~= Context.clampParamValIfNeeded(M.getReferenceParamVal(key), paramDef)
 end
 
+---@type integer
+local cameraChangesVersion = -1
+local cameraChangesCached = false
+
 ---@return boolean
 local function hasCameraChanges()
+  -- 40 params x 2 clamps, each reading storage: cache it on settings.lua's parameter version, which
+  -- moves on every write, so a slider dragged during a draw is still seen on the next frame.
+  local version = Context.getParamsVersion()
+  if version == cameraChangesVersion then return cameraChangesCached end
+  cameraChangesVersion = version
   for key in pairs(Context.cameraParams) do
-    if M.isParamModified(key) then return true end
+    if M.isParamModified(key) then
+      cameraChangesCached = true
+      return true
+    end
   end
+  cameraChangesCached = false
   return false
 end
 
@@ -110,33 +155,10 @@ local function getDefaultCameraConfig()
   return result
 end
 
----@param rawPreset {id: string, name: string, cameraConfig: table<string, number>, filename: string?}
----@return BeamNGOrbitCameraPreset?
-local function normalizePreset(rawPreset)
-  if type(rawPreset) ~= 'table' or type(rawPreset.id) ~= 'string' or type(rawPreset.name) ~= 'string' then
-    return nil
-  end
-  ---@type table<string, number>
-  local cameraConfig = {}
-  if type(rawPreset.cameraConfig) == 'table' then
-    for key in pairs(Context.cameraParams) do
-      local values = rawPreset.cameraConfig --[[@as table<string, number>]]
-      local value = values[key]
-      if type(value) == 'number' then cameraConfig[key] = value end
-    end
-  end
-  if next(cameraConfig) == nil then return nil end
-  return {
-    id = rawPreset.id,
-    name = rawPreset.name,
-    cameraConfig = cameraConfig,
-  }
-end
-
----@param preset BeamNGOrbitCameraPreset
+---@param preset OrbitCamPreset
 ---@return boolean
 local function savePresetFile(preset)
-  if preset.id == DEFAULT_PRESET_ID then return false end
+  if builtInPresetIds[preset.id] then return false end
   local filename = preset.filename or preset.name .. '.ini'
   local config = ac.INIConfig(ac.INIFormat.Default, {})
   config:set('PRESET', 'ID', preset.id)
@@ -151,30 +173,40 @@ local function savePresetFile(preset)
 end
 
 ---@param filename string
----@return BeamNGOrbitCameraPreset?
+---@return OrbitCamPreset?
 local function loadPresetFile(filename)
   local config = ac.INIConfig.load(PRESET_DIRECTORY .. '/' .. filename, ac.INIFormat.Default)
   if config == nil then return nil end
   local id = config:get('PRESET', 'ID', '')
   local name = config:get('PRESET', 'NAME', '')
-  if id == '' or id == DEFAULT_PRESET_ID or name == '' then return nil end
+  if id == '' or builtInPresetIds[id] or name == '' then return nil end
   ---@type table<string, number>
   local cameraConfig = {}
-  for key in pairs(Context.cameraParams) do
+  local keysFound = 0
+  for key, paramDef in pairs(Context.cameraParams) do
     local value = config:get('CAMERA', key, ac.INIConfig.OptionalNumber)
-    if type(value) ~= 'number' then return nil end
-    cameraConfig[key] = value
+    if type(value) == 'number' then
+      cameraConfig[key] = value
+      keysFound = keysFound + 1
+    else
+      -- Keys added after this preset was saved keep the current value instead of snapping to the
+      -- default: loading or resetting to the preset would otherwise wipe framing settings that
+      -- simply did not exist when the file was written.
+      cameraConfig[key] = Context.clampParamValIfNeeded(Context.getParamVal(key), paramDef)
+    end
   end
-  return normalizePreset({
+  if keysFound == 0 then return nil end
+  return {
     id = id,
     name = name,
     filename = filename,
     cameraConfig = cameraConfig,
-  })
+  }
 end
 
 local function loadPresetsFromFiles()
   presets = {}
+  invalidateSelected()
   ---@type table<string, boolean>
   local loadedIds = {}
   local filenames = io.scanDir(PRESET_DIRECTORY, '*.ini') or {}
@@ -189,12 +221,20 @@ local function loadPresetsFromFiles()
   end
 end
 
-local function ensureDefaultPreset()
+local function ensureBuiltInPresets()
+  invalidateSelected()
   table.insert(presets, 1, {
     id = DEFAULT_PRESET_ID,
     name = DEFAULT_PRESET_NAME,
     cameraConfig = getDefaultCameraConfig(),
   })
+  for index, preset in ipairs(Context.builtInPresets or {}) do
+    table.insert(presets, index + 1, {
+      id = preset.id,
+      name = preset.name,
+      cameraConfig = preset.cameraConfig,
+    })
+  end
 end
 
 ---@return table<string, number>
@@ -210,7 +250,10 @@ end
 ---@param snapshot table<string, number>
 local function applyCameraConfig(snapshot)
   for key in pairs(Context.cameraParams) do
-    Context.setParamVal(key, Context.clampParamValIfNeeded(snapshot[key], Context.getParamDef(key)))
+    -- A key the preset does not carry keeps its current value.
+    if snapshot[key] ~= nil then
+      Context.setParamVal(key, Context.clampParamValIfNeeded(snapshot[key], Context.getParamDef(key)))
+    end
   end
 end
 
@@ -225,17 +268,21 @@ end
 
 ---@param value string
 local function selectPreset(value)
-  if not hasPresetById(value) then return end
+  local selected
+  for _, preset in ipairs(presets) do
+    if preset.id == value then
+      selected = preset
+      break
+    end
+  end
+  if selected == nil then return end
+
   presetCloneConfig = nil
   presetNameDraft = nil
   presetRenameId = nil
   selectedPresetId = value
-  for _, preset in ipairs(presets) do
-    if preset.id == value then
-      applyCameraConfig(preset.cameraConfig)
-      break
-    end
-  end
+  invalidateSelected()
+  applyCameraConfig(selected.cameraConfig)
   selectedPresetStorage:set(selectedPresetId)
 end
 
@@ -245,7 +292,7 @@ function M.cycle(direction)
   for index, preset in ipairs(presets) do
     if preset.id == selectedPresetId then
       local nextIndex = (index - 1 + direction) % #presets + 1
-      local nextPreset = presets[nextIndex] ---@type BeamNGOrbitCameraPreset?
+      local nextPreset = presets[nextIndex] ---@type OrbitCamPreset?
       if nextPreset then selectPreset(nextPreset.id) end
       return
     end
@@ -267,22 +314,6 @@ local function createPresetId()
   return candidate
 end
 
-local function nextAvailablePresetName()
-  local counter = 1
-  while true do
-    local candidate = 'Preset ' .. counter
-    local exists = false
-    for _, preset in ipairs(presets) do
-      if preset.name == candidate then
-        exists = true
-        break
-      end
-    end
-    if not exists then return candidate end
-    counter = counter + 1
-  end
-end
-
 ---@param name string
 ---@param excludedId string?
 ---@return boolean
@@ -291,6 +322,14 @@ local function presetNameTaken(name, excludedId)
     if preset.id ~= excludedId and preset.name:lower() == name:lower() then return true end
   end
   return false
+end
+
+local function nextAvailablePresetName()
+  local counter = 1
+  while presetNameTaken('Preset ' .. counter) do
+    counter = counter + 1
+  end
+  return 'Preset ' .. counter
 end
 
 ---@param name string
@@ -314,7 +353,7 @@ end
 ---@param snapshot table<string, number>?
 local function saveCurrentPreset(name, snapshot)
   if getPresetNameError(name) then return end
-  ---@type BeamNGOrbitCameraPreset
+  ---@type OrbitCamPreset
   local preset = {
     id = createPresetId(),
     name = name,
@@ -325,6 +364,7 @@ local function saveCurrentPreset(name, snapshot)
   if snapshot then applyCameraConfig(snapshot) end
   presetCloneConfig = nil
   selectedPresetId = preset.id
+  invalidateSelected()
   presetNameDraft = nil
   presetRenameId = nil
   selectedPresetStorage:set(selectedPresetId)
@@ -333,7 +373,7 @@ end
 ---@param id string
 ---@param name string
 local function renamePreset(id, name)
-  if id == DEFAULT_PRESET_ID or getPresetNameError(name, id) then return end
+  if builtInPresetIds[id] or getPresetNameError(name, id) then return end
   for _, preset in ipairs(presets) do
     if preset.id == id then
       local previousName = preset.name
@@ -362,27 +402,12 @@ local function updateCurrentPreset()
   preset.cameraConfig = snapshotCameraConfig()
   if not savePresetFile(preset) then
     preset.cameraConfig = previousConfig
-    return
   end
-  selectedPresetStorage:set(selectedPresetId)
-end
-
-local function resetCurrentPresetChanges()
-  local preset = getSelectedPreset()
-  if preset then
-    applyCameraConfig(preset.cameraConfig)
-  else
-    Context.resetCameraParams()
-  end
-end
-
-function M.resetChanges()
-  resetCurrentPresetChanges()
 end
 
 ---@param id string
 local function deletePreset(id)
-  if id == DEFAULT_PRESET_ID then return end
+  if builtInPresetIds[id] then return end
   ---@type integer?
   local removeIndex = nil
   for index, preset in ipairs(presets) do
@@ -393,18 +418,29 @@ local function deletePreset(id)
   end
   if removeIndex == nil then return end
   local preset = presets[removeIndex]
-  if preset == nil or preset.filename == nil then return end
+  if preset.filename == nil then return end
   local presetPath = PRESET_DIRECTORY .. '/' .. preset.filename
   if not io.deleteFile(presetPath) then return end
   io.deleteFile(presetPath .. '.bak')
   table.remove(presets, removeIndex)
+  invalidateSelected()
   if selectedPresetId == id then selectPreset(DEFAULT_PRESET_ID) end
 end
 
+-- Measured per frame otherwise; the label set is tiny and constant.
+local BUTTON_WIDTHS = {}
+local buttonWidthClock = 0
+local BUTTON_WIDTH_MAX_AGE = 600
 ---@param label string
 ---@return number
 local function getPresetButtonWidth(label)
-  return ui.measureText(label).x + 16
+  buttonWidthClock = buttonWidthClock + 1
+  local entry = BUTTON_WIDTHS[label]
+  if entry == nil or buttonWidthClock - entry.seen >= BUTTON_WIDTH_MAX_AGE then
+    entry = { value = ui.measureText(label).x + 16, seen = buttonWidthClock }
+    BUTTON_WIDTHS[label] = entry
+  end
+  return entry.value
 end
 
 ---@param label string
@@ -412,7 +448,7 @@ end
 local function drawPresetButton(label)
   ui.sameLine(0, PRESET_BUTTON_SPACING)
   presetButtonSize:set(getPresetButtonWidth(label), 0)
-  return ui.button(label, presetButtonSize)
+  return theme.button('quiet', label, presetButtonSize)
 end
 
 local function startAddingPreset()
@@ -422,9 +458,11 @@ local function startAddingPreset()
   focusPresetName = true
 end
 
----@param preset BeamNGOrbitCameraPreset
+---@param preset OrbitCamPreset
 local function startCloningPreset(preset)
-  presetCloneConfig = {}
+  -- Fill keys the preset lacks (built-in Helicopter) with the current value now, so the saved file
+  -- holds the same set the clone applies and it behaves the same after a restart.
+  presetCloneConfig = snapshotCameraConfig()
   for key, value in pairs(preset.cameraConfig) do
     presetCloneConfig[key] = value
   end
@@ -484,8 +522,8 @@ local function drawPresetSelector()
       ui.setKeyboardFocusHere()
       focusPresetName = false
     end
-    local _, submitted
-    presetNameDraft, _, submitted = ui.inputText('##cameraPresetName', presetNameDraft --[[@as string]])
+    local draft, _, submitted = ui.inputText('##cameraPresetName', presetNameDraft --[[@as string]])
+    presetNameDraft = draft
     local cancelled = ui.keyPressed(ui.Key.Escape)
     ui.popItemWidth()
     local saveClicked = drawPresetButton('Save')
@@ -508,7 +546,7 @@ local function drawPresetSelector()
 
   local modified = hasCameraChanges()
   local selected = getSelectedPreset()
-  local canUpdate = modified and selected and selected.id ~= DEFAULT_PRESET_ID
+  local canUpdate = modified and selected and not builtInPresetIds[selected.id]
   local buttonsWidth = 0.0
   if canUpdate then buttonsWidth = buttonsWidth + getPresetButtonWidth('Save') + PRESET_BUTTON_SPACING end
   if modified then buttonsWidth = buttonsWidth + getPresetButtonWidth('Reset') + PRESET_BUTTON_SPACING end
@@ -519,9 +557,9 @@ local function drawPresetSelector()
   local presetToSelect = nil
   ---@type string?
   local presetToDelete = nil
-  ---@type BeamNGOrbitCameraPreset?
+  ---@type OrbitCamPreset?
   local presetToRename = nil
-  ---@type BeamNGOrbitCameraPreset?
+  ---@type OrbitCamPreset?
   local presetToClone = nil
   if comboOpen then
     if modified then ui.pushFont(ui.Font.Main) end
@@ -540,7 +578,7 @@ local function drawPresetSelector()
           presetToSelect = preset.id
         end
         if ui.beginPopupContextItem('presetContext' .. preset.id, ui.MouseButton.Right) then
-          if preset.id ~= DEFAULT_PRESET_ID and ui.menuItem('Rename', false, ui.SelectableFlags.DontClosePopups) then
+          if not builtInPresetIds[preset.id] and ui.menuItem('Rename', false, ui.SelectableFlags.DontClosePopups) then
             presetToRename = preset
             ui.closePopup()
           end
@@ -548,7 +586,7 @@ local function drawPresetSelector()
             presetToClone = preset
             ui.closePopup()
           end
-          if preset.id ~= DEFAULT_PRESET_ID and ui.menuItem('Delete') then presetToDelete = preset.id end
+          if not builtInPresetIds[preset.id] and ui.menuItem('Delete') then presetToDelete = preset.id end
           ui.endPopup()
         end
       end
@@ -578,24 +616,34 @@ local function drawPresetSelector()
     selectPreset(presetToSelect)
   end
   if canUpdate and drawPresetButton('Save') then updateCurrentPreset() end
-  if modified and drawPresetButton('Reset') then resetCurrentPresetChanges() end
+  -- Restore the shot, not the framing rules: the other tabs' sliders keep their tuning so a
+  -- view reset never wipes the group and zone setup.
+  if modified and drawPresetButton('Reset') then Context.resetViewParams() end
 end
 
----@param context BeamNGOrbitCameraPresetsContext
+---@param context OrbitCamPresetsContext
 function M.initialize(context)
   Context = context
+  builtInPresetIds = { [DEFAULT_PRESET_ID] = true }
+  for _, preset in ipairs(context.builtInPresets or {}) do
+    builtInPresetIds[preset.id] = true
+  end
   loadPresetsFromFiles()
-  ensureDefaultPreset()
+  ensureBuiltInPresets()
   selectedPresetId = tostring(selectedPresetStorage:get())
   if not hasPresetById(selectedPresetId) then
     selectedPresetId = presets[1] and presets[1].id or ''
     selectedPresetStorage:set(selectedPresetId)
   end
+  invalidateSelected()
 end
 
 function M.draw()
+  -- A dim caption: the preset's own name below it is what reads first.
   ui.alignTextToFramePadding()
-  ui.text('Presets')
+  ui.pushFont(ui.Font.Small)
+  ui.textColored('PRESET', rgbm.colors.gray)
+  ui.popFont()
   ui.sameLine()
   ui.setCursorX(ui.getCursorX() + ui.availableSpaceX() - getPresetButtonWidth('+'))
   if ui.smallButton('+##addPreset') then startAddingPreset() end

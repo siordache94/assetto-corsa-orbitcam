@@ -1,145 +1,87 @@
-# BeamNG.drive Orbit Camera for Assetto Corsa
+# OrbitCam for Assetto Corsa
 
-<p align="center">
-  <img src="res/draft_logo.png?raw=true" width="20%">
-</p>
-  
-I like the orbit camera in BeamNG.drive, so I decided to port it to Assetto Corsa.
+**A calm, smooth chase camera for Assetto Corsa, with the feel of the BeamNG.drive orbit camera.**
 
-A calm, smooth camera, without unnecessary shake. Well suited to drifting and rallying with a gamepad or keyboard.
+OrbitCam follows your car the relaxed way BeamNG's camera does: no shake, no snapping. You can orbit it with the mouse or a stick, zoom with the wheel, and it moves out of the way of walls and the ground. It can also keep nearby cars in shot, which makes racing replays and streams look much better.
 
-## Showcase
+## Features
 
-<div align="center">
-  <a href="https://www.youtube.com/watch?v=bgEGF9AT-Ps" target="_blank">
-    <img src="https://thumbs.video-to-markdown.com/c3049541.jpg" width="60%" style="border: 2px solid #30363d;">
-  </a>
-</div>
-
-## Description
-
-This is a nearly 1:1 behavioral port of the BeamNG.drive orbit camera. The following camera features and behaviors have been reproduced:
-
-- Movement-based camera heading
-- BeamNG-style camera relaxation
-- Manual orbit yaw and pitch
-- Manual recentering
-- Camera lock / hemisphere handling
-- Reverse-direction camera flip behavior
-- Distance zoom
-- Analogue gamepad zoom
-- Mouse orbit control
-- Mouse-wheel zoom
-- Dynamic pitch at speed
-- Dynamic camera height at speed
-- Dynamic FOV at speed
-- Dolly-zoom distance compensation
-- Smooth rendered yaw behavior
-- Near-clip-aware camera collisions
-- Collision pull-in and smooth release
-
-## Mod Structure
-
-The mod consists of two parts:
-
-1. **Lua app** — stores the camera settings, provides the configuration UI, handles control bindings and supplies input to the camera script.
-2. **Chaser camera script** — contains the actual camera logic and runs as a CSP custom chaser camera.
+- **The BeamNG camera feel.** Relaxed heading, gentle follow, reverse flip and recentering, ported closely from BeamNG.drive.
+- **Orbit and zoom.** Right-drag with the mouse, use the gamepad's right stick, or bind keys. The mouse wheel moves the camera, changes the lens, or does a dolly zoom.
+- **Speed effects.** Optional wider lens, lower angle and higher aim as you go faster.
+- **Smart collisions.** The camera rises over the ground, ducks under ceilings and pulls in smoothly at walls.
+- **Group framing.** Keeps nearby cars in the shot with yours, widening the lens before backing off. On your own, it leaves your view alone.
+- **Presets.** Chase and helicopter built in, plus as many of your own as you like. Switch them with a key.
+- **Replay friendly.** The angle stays with the car while you rewind, scrub or step frames.
+- **OBS output.** Send the camera to OBS as its own source.
 
 ## Requirements
 
 - Assetto Corsa with Custom Shaders Patch (CSP).
-- CSP **0.3.0-preview120 or newer** for mouse controls and camera collisions. On CSP below 0.3, these features are disabled and their settings are hidden.
-- Content Manager is recommended for installation and setup.
+- CSP **0.3.0-preview120 or newer** for mouse control and collisions. On older CSP these features are hidden.
+- Content Manager is recommended.
 
-## How to install
+## Install
 
-The easiest way to install the mod is to drag the archive into Content Manager and press install. It's properly packed mod zip archive, so Content Manager should handle this fine.
+1. Download `orbitcam-<version>.zip` from [Releases](../../releases), drag it into Content Manager and press install. Or extract it into your Assetto Corsa folder so the `apps` and `extension` folders merge.
+2. In Content Manager, go to **Settings → Custom Shaders Patch → Camera: General** and turn on **Allow first chase camera** (or second).
+3. In **Camera: Chase**, enable that chase camera and pick **OrbitCam** as its script.
+4. Check that **OrbitCam** is enabled under **Content → Miscellaneous → Lua Apps**.
 
-Or you can install it manually: extract the archive into the Assetto Corsa root directory so that the `apps` and `extension` folders merge with the existing ones.
+In-game, cycle to the chase camera and open the **OrbitCam** app to tune it.
 
-After installation:
+**Coming from BeamNG Orbit Camera?** OrbitCam can sit next to it. To switch cleanly, delete `apps/lua/beamng-orbit-camera/` and `extension/lua/chaser-camera/beamng-orbit/`, then pick OrbitCam as the chase script. You'll need to set your bindings again.
 
-1. Go to **Settings → Custom Shaders Patch → Camera: General** and enable **Allow first chase camera** and/or **Allow second chase camera**, depending on which chase-camera slot you want to use.
-2. Go to **Settings → Custom Shaders Patch → Camera: Chase**, enable the corresponding first or second chase camera, and select **BeamNG.drive Orbit Camera** as its camera script.
-3. Make sure the **BeamNG Orbit Camera** Lua app is enabled under **Content → Miscellaneous → Lua Apps**. It should normally be enabled automatically after installation.
+## Settings
 
-## Configuration
+Everything is in one window with eight tabs. Right-click any slider to reset it.
 
-Camera and input settings are configured from the **BeamNG Orbit Camera** Lua app while you are in a session.
+- **Main**: presets and the everyday sliders, grouped as *Where the camera sits* (distance, lens, angle, aim point) and *How it follows* (turns with car, steady at low speed, tilts with hills). **Straighten** puts the camera back behind the car; **Save view** copies your current orbit into the sliders.
+- **At speed**: wider lens, look up and higher aim as speed rises.
+- **Group**: turns group framing on, sets how many cars and how far away count, and the Hero window that keeps your car placed in the frame.
+- **Smoothing**: how quickly the group shot reacts.
+- **Obstacles**: what the camera collides with, how it pulls in or rises, and the closest it may get.
+- **Streaming**: the OBS source.
+- **Controls**: mouse, gamepad, keys, glance and car-switch behaviour.
+- **Diagnostics**: off by default; a live graph of the collision solver and a CSV recorder, for tuning.
 
-In smaller windows, tab contents scroll above the status bar. Status indicators appear only while the camera or OBS integration is active.
+### Presets
 
-The **Camera** tab contains the camera parameters:
+Pick a preset from the **Presets** row and the sliders edit it. **+** makes a new one from the current sliders. Right-click a preset to rename, clone or delete it. **Save** writes the sliders into it, and **Reset** puts the view sliders back. The built-in BeamNG and Helicopter presets are fixed; clone them to make your own version.
 
-![](res/lua_app_camera.png?raw=true)
+Presets are `.ini` files in `Documents/Assetto Corsa/cfg/extension/state/lua`.
 
-Most values follow the corresponding BeamNG.drive orbit-camera settings and ranges.
+### Controls
 
-While the camera is active, gray readouts show its current distance, FOV, pitch and height, including speed offsets and manual orbit adjustments.
+- **Mouse**: right-drag to orbit. The wheel does a dolly zoom by default; Ctrl + wheel moves the camera and Alt + wheel changes the lens. While dragging, a left-click toggles group framing.
+- **Gamepad**: right stick to orbit, and a stick (with an optional hold button) to zoom. It uses the gamepad chosen in AC's controls.
+- **Keys**: orbit, tilt, zoom, straighten and next/previous preset can all be bound.
+- **Glance**: AC's glance left/right/back works. Hold left + back or right + back for a 45° front view.
+- **Keep view when switching cars**: off by default. In replays the view is always kept.
 
-- **Recenter** returns the camera behind the car and restores the pitch and distance from the settings.
-- **Recenter, keep pitch/distance** returns the camera behind the car while preserving the current orbit pitch and distance.
-- **Capture current pitch/distance** saves the current orbit pitch and distance to the settings, without the additional speed offsets.
+The camera uses its own distance, height and pitch, not AC's chase camera settings, so everything is tuned from one place.
 
-**Follow vehicle direction** supports values down to 0.2. Values below 0.5 gradually take effect at higher speeds while keeping the camera less reactive at low speeds.
+### OBS
 
-The camera ignores the standard Assetto Corsa chase-camera distance, height and pitch settings and uses its own values instead. This is intentional so all relevant camera settings can be adjusted from one place and tested immediately in-session.
+Turn on **Streaming → Send camera to OBS** and add the `OrbitCam` source in OBS. When OrbitCam is the active chase camera, OBS gets exactly what you see.
 
-### Input
+## Uninstall
 
-The **Controls** tab contains common bindable actions and specifics for gamepad and mouse.
-
-![](res/lua_app_controls.png?raw=true)
-
-The gamepad and mouse are implemented using *predefined control schemes* to reduce the number of possible moving parts. And also because, in any case, there is no convenient way to assign gamepad axes and mouse buttons.
-
-The camera uses the gamepad selected in the game's control settings.
-
-Standard glance left/right/back controls are enabled by default. Hold **left + back** or **right + back** for a front-left or front-right view at 45 degrees. **Controls → Additional → Disable glance left/right/back** disables the camera's response to these controls.
-
-## Mod Specifics
-
-The **Extras** tab contains collision settings and OBS integration:
-
-![](res/lua_app_extras.png?raw=true)
-
-### Collisions
-
-**Extras → Collision** offers three handling modes: **Disabled**, **Collision with physics shapes** (default), and **Collision with visuals**.
-
-**Disable collision for recentered camera** is off by default. Enabling it skips collision checks while the camera is recentered, which can slightly reduce CPU load. Collision checks resume after manual orbit or zoom input when a collision handling mode is enabled.
-
-### OBS Integration
-
-Enable **Extras → Enable OBS integration** to make the camera available in OBS as a custom `BeamNG Orbit Camera` source. Integration is off by default.
-
-**_Caution:_** If OBS Integration is enabled while this camera is active as the chase camera, its camera logic will run **twice** per frame.
-
-Unfortunately, running the camera logic only once causes jitter (and/or other misbehaviors) because the in-game camera and OBS source are updated from different contexts.
-
-## Release archive
-
-Run from the project root with PowerShell 7:
-
-```powershell
-pwsh -File tools/package_release.ps1
-```
-
-Creates `dist/beamng-orbit-camera-<version>.zip` with the `apps/` and `extension/` folders ready for installation. The version comes from the manifests, which must agree. `dist/` is ignored by Git. See [packaging notes](tools/README.md).
-
-## How to uninstall
-
-Be aware that using Content Manager's uninstall/remove option will remove the Lua app but leave the custom chaser-camera script installed. To make sure the mod is removed completely, delete both folders listed below manually.
+Content Manager's remove option leaves the camera script behind, so delete both folders by hand:
 
 ```text
-apps/lua/beamng-orbit-camera/
-extension/lua/chaser-camera/beamng-orbit/
+apps/lua/orbitcam/
+extension/lua/chaser-camera/orbitcam/
 ```
 
-# Disclaimer
+## Support
 
-For those who care, the project was created using the power of LLM. It helped me a lot to understand the scripts of the BeamNG.drive camera.
+OrbitCam is free. If you enjoy it, you can support me on [Ko-fi](https://ko-fi.com/bashiordache) or [Patreon](https://www.patreon.com/c/bashiordache). Bugs and ideas go in [Issues](../../issues).
 
-# Credits
+## Credits
 
-- **BeamNG.drive** devs for `orbit.lua` and `collision.lua`
+- **The BeamNG.drive developers**, for `orbit.lua` and `collision.lua` and the camera this is modelled on. This project wouldn't exist without their work.
+- **Brown2Fox**, for the original BeamNG Orbit Camera port that OrbitCam grew out of.
+
+OrbitCam is an independent app, not affiliated with BeamNG GmbH or Kunos Simulazioni. It was built with the help of an LLM, which helped me understand the BeamNG camera scripts.
+
